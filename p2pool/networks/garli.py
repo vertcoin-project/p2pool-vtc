@@ -1,0 +1,38 @@
+from p2pool.bitcoin import networks
+
+# Garlicoin (GRLC) sharechain profile (legacy py2 pypool v35 chain, --net garli).
+DONATION_SCRIPT = bytes.fromhex('4104e7c5c53f31c259bb4b55586e66ceedc8f021d28d4d044de6ec648ae44635054077d4bd13f0a243c06e1de8df8d0855882bf718d13551072a8b2da54e2747165eac')
+PARENT = networks.nets['garli']
+
+SHARE_PERIOD = 8
+CHAIN_LENGTH = 12*60*60//8
+REAL_CHAIN_LENGTH = 12*60*60//8
+TARGET_LOOKBEHIND = 200
+SPREAD = 45
+IDENTIFIER = bytes.fromhex('4B62545B1A631A5C')
+PREFIX = bytes.fromhex('1c0c6644ce35d3a1')
+P2P_PORT = 5212
+MIN_TARGET = 0
+MAX_TARGET = 2**256//2**20 - 1
+PERSIST = False
+WORKER_PORT = 5213
+BOOTSTRAP_ADDRS = [
+        'p2p-south.xyz',
+        'p2p-ekb.xyz',
+        'p2p-usa.xyz',
+        ]
+ANNOUNCE_CHANNEL = '#p2pool'
+VERSION_CHECK = lambda v: None
+VERSION_WARNING = lambda v: None
+SOFTFORKS_REQUIRED = set(['csv', 'segwit'])
+MINIMUM_PROTOCOL_VERSION = 3501
+SEGWIT_ACTIVATION_VERSION = 35
+BLOCK_MAX_SIZE = 8000000
+BLOCK_MAX_WEIGHT = 32000000
+IMMUTABLE_BLOCKS = False
+GBT_RULES = ['segwit']
+V36_ENABLED = False
+GENESIS_SHARE_VERSION = 35
+P2P_PROTOCOL_VERSION = 3501
+P2P_VERSION = 70016
+MIN_BLOCK_VERSION = 0x20000004

@@ -10,7 +10,7 @@ def check_output(*popenargs, **kwargs):
     retcode = process.poll()
     if retcode:
         raise ValueError((retcode, output))
-    return output
+    return output.decode('utf-8', 'replace')
 
 def _get_version():
     try:
@@ -38,11 +38,13 @@ def _get_version():
         match = re.match('p2pool-([.0-9]+)', dir_name)
         if match:
             return match.groups()[0]
+        if dir_name == 'p2pool-ltc3':
+            return 'p2pool-ltc3-1.0'
         
-        return 'unknown %s' % (dir_name.encode('hex'),)
-    except Exception, e:
+        return 'unknown %s' % (dir_name.encode().hex(),)
+    except Exception as e:
         traceback.print_exc()
-        return 'unknown %s' % (str(e).encode('hex'),)
+        return 'unknown %s' % (str(e).encode().hex(),)
 
 __version__ = _get_version()
 

@@ -1,0 +1,34 @@
+from p2pool.bitcoin import networks
+
+# Auroracoin sha sharechain profile (port of legacy py2 pypool fork).
+PARENT = networks.nets['auroracoin_sha']
+
+SHARE_PERIOD = 61
+CHAIN_LENGTH = 12*60*60//61
+REAL_CHAIN_LENGTH = 12*60*60//61
+TARGET_LOOKBEHIND = 100
+SPREAD = 6
+IDENTIFIER = bytes.fromhex('4B62545B1A631A5C')
+PREFIX = bytes.fromhex('1c0538c09bb3396d')
+P2P_PORT = 12350
+MIN_TARGET = 0
+MAX_TARGET = 2**256//2**32 - 1
+PERSIST = True
+WORKER_PORT = 12349
+BOOTSTRAP_ADDRS = [
+        ]
+ANNOUNCE_CHANNEL = '#p2pool'
+VERSION_CHECK = lambda v: None
+VERSION_WARNING = lambda v: 'Upgrade AuroraCoin to >=2016.04.01.0!' if v < 3000000 else None
+MINIMUM_PROTOCOL_VERSION = 3301
+NEW_MINIMUM_PROTOCOL_VERSION = 3301
+SEGWIT_ACTIVATION_VERSION = 34
+BLOCK_MAX_SIZE = 1000000
+BLOCK_MAX_WEIGHT = 4000000
+IMMUTABLE_BLOCKS = False
+GBT_RULES = ['segwit']
+SOFTFORKS_REQUIRED = set(['bip65'])
+V36_ENABLED = False
+GENESIS_SHARE_VERSION = 34
+LEGACY_SHARE_V34 = True
+P2P_PROTOCOL_VERSION = 3301

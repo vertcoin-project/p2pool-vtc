@@ -7,12 +7,12 @@ from .. import data, helper
 from p2pool.util import pack
 
 
-P2P_PREFIX = 'fabfb5da'.decode('hex')
+P2P_PREFIX = bytes.fromhex('fabfb5da')
 P2P_PORT = 18444
 ADDRESS_VERSION = 111
 RPC_PORT = 28332
 RPC_CHECK = defer.inlineCallbacks(lambda bitcoind: defer.returnValue(
-            'bitcoinaddress' in (yield bitcoind.rpc_help())
+            'bitcoin' in (yield bitcoind.rpc_help())
         ))
 SUBSIDY_FUNC = lambda height: 50*100000000 >> (height + 1)//150
 POW_FUNC = data.hash256

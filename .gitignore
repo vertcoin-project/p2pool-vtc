@@ -12,3 +12,6 @@ Makefile.local
 .coverage
 build/
 ltc_scrypt.so
+__pycache__/
+*.py[cod]
+*.log

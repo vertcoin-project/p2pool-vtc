@@ -1,0 +1,38 @@
+from p2pool.bitcoin import networks
+
+# BitCore (BTX) sharechain profile (legacy py2 pypool v35 chain with payments).
+DONATION_SCRIPT = bytes.fromhex('4104c91dd116e25cb005af0429fb350b9dbe69cc568ab227b911d5cc6eac4cef4e0b3b56847f00484af124085e738a45f4680d54705027210e93c7668ee9ca44580cac')
+PARENT = networks.nets['bitcore']
+
+SHARE_PERIOD = 30
+CHAIN_LENGTH = 12*60*60//30
+REAL_CHAIN_LENGTH = 12*60*60//30
+TARGET_LOOKBEHIND = 100
+SPREAD = 12
+IDENTIFIER = bytes.fromhex('4B62545B1A631A5C')
+PREFIX = bytes.fromhex('1c01c6ea583b3af6')
+P2P_PORT = 3016
+MIN_TARGET = 0
+MAX_TARGET = 2**256//2**20 - 1
+PERSIST = False
+WORKER_PORT = 3017
+BOOTSTRAP_ADDRS = [
+        'p2p-south.xyz',
+        'p2p-ekb.xyz',
+        'p2p-usa.xyz',
+        ]
+ANNOUNCE_CHANNEL = '#p2pool-btx'
+VERSION_CHECK = lambda v: None
+VERSION_WARNING = lambda v: None
+SOFTFORKS_REQUIRED = set(['csv', 'segwit'])
+MINIMUM_PROTOCOL_VERSION = 3501
+SEGWIT_ACTIVATION_VERSION = 34
+BLOCK_MAX_SIZE = 1000000
+BLOCK_MAX_WEIGHT = 4000000
+IMMUTABLE_BLOCKS = False
+GBT_RULES = ['segwit']
+V36_ENABLED = False
+GENESIS_SHARE_VERSION = 35
+P2P_PROTOCOL_VERSION = 3501
+P2P_VERSION = 80008
+MIN_BLOCK_VERSION = 0x20000000

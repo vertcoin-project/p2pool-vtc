@@ -7,12 +7,12 @@ from .. import data, helper
 from p2pool.util import pack
 
 
-P2P_PREFIX = 'fbc0b6db'.decode('hex')
+P2P_PREFIX = bytes.fromhex('fbc0b6db')
 P2P_PORT = 9526
 ADDRESS_VERSION = 96
 RPC_PORT = 9527
 RPC_CHECK = defer.inlineCallbacks(lambda bitcoind: defer.returnValue(
-            'fastcoinaddress' in (yield bitcoind.rpc_help()) and
+            'fastcoin' in (yield bitcoind.rpc_help()) and
             not (yield bitcoind.rpc_getinfo())['testnet']
         ))
 SUBSIDY_FUNC = lambda height: 32*100000000 >> (height + 1)//2592000
