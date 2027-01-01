@@ -1,7 +1,9 @@
+import os
 import sys
 import time
 
 from twisted.internet import defer
+from twisted.python import log
 
 import p2pool
 from p2pool.bitcoin import data as bitcoin_data
@@ -241,53 +243,139 @@ def submit_block_p2p(block, factory, net):
         raise deferral.RetrySilentlyException()
     factory.conn.value.send_block(block=block)
 
-def retry_rpc_forever(func, args, label, key, delay=10):
-    return block_spool.retry_rpc_forever(func, args, label, key, delay=delay)
+def retry_rpc_forever(func, args, label, key, delay=10, net_name=None,
+                      block_height=None, prev_hash=None,
+                      rpc_getblockheader=None, rpc_getblockcount=None,
+                      existing_path=None):
+    return block_spool.retry_rpc_forever(
+        func, args, label, key, delay=delay, net_name=net_name,
+        block_height=block_height, prev_hash=prev_hash,
+        rpc_getblockheader=rpc_getblockheader,
+        rpc_getblockcount=rpc_getblockcount, existing_path=existing_path)
 
 
 @defer.inlineCallbacks
-def submit_block_rpc(block, ignore_failure, bitcoind, bitcoind_work, net):
-    segwit_rules = set(['!segwit', 'segwit'])
-    segwit_activated = len(segwit_rules - set(bitcoind_work.value['rules'])) < len(segwit_rules)
+def _submit_primary_spooled(spool_path, payload, ignore_failure, bitcoind,
+                            bitcoind_work, net):
+    hex_full = payload.get('hex')
+    hex_plain = payload.get('hex_plain', hex_full)
+    if not hex_full:
+        print('Warning: pending block spool has no block hex: %s' % (spool_path,), file=sys.stderr)
+        defer.returnValue(None)
+    block_hash_str = payload.get('hash', '')
+    block_height = payload.get('height')
+    prev_hash = payload.get('prev_hash')
+    expected = payload.get('expected', True)
+    if block_height is None and prev_hash:
+        try:
+            hdr = yield bitcoind.rpc_getblockheader(prev_hash)
+            if isinstance(hdr, dict) and hdr.get('height') is not None:
+                block_height = int(hdr['height']) + 1
+                payload['height'] = block_height
+                if spool_path and payload.get('spool_key'):
+                    block_spool.save_pending(
+                        getattr(net, 'NAME', 'unknown'), 'primary',
+                        payload['spool_key'], payload)
+        except Exception:
+            pass
+    use_gbt = bool(bitcoind_work.value.get('use_getblocktemplate', True))
+
+    @defer.inlineCallbacks
+    def submit_once():
+        if use_gbt:
+            try:
+                result = yield bitcoind.rpc_submitblock(hex_full)
+            except jsonrpc.Error_for_code(-32601):
+                result = yield bitcoind.rpc_getblocktemplate(
+                    dict(mode='submit', data=hex_plain))
+            defer.returnValue(result)
+        else:
+            result = yield bitcoind.rpc_getmemorypool(hex_plain)
+            defer.returnValue(bool(result))
+
+    label = 'Error submitting block %s' % (block_hash_str or os.path.basename(spool_path or '?'))
+    result = yield block_spool.submit_until_done(
+        submit_once, label, delay=10,
+        rpc_getblockheader=getattr(bitcoind, 'rpc_getblockheader', None),
+        rpc_getblockcount=getattr(bitcoind, 'rpc_getblockcount', None),
+        prev_hash=prev_hash, block_height=block_height)
+    success = block_spool.is_accepted_result(result)
+    if success:
+        block_spool.clear_pending(spool_path)
+    if (not success and expected and not ignore_failure) or (success and not expected):
+        print('Block submittal result: %s (%r) Expected: %s' %
+              (success, result, expected), file=sys.stderr)
+    defer.returnValue(None)
+
+
+@defer.inlineCallbacks
+def submit_block_rpc(block, ignore_failure, bitcoind, bitcoind_work, net,
+                     block_height=None):
     # hack: manually serialize blocks with hex transactions instead of using bitcoin/data.py
     hexed_block = binascii.hexlify(bitcoin_data.block_header_type.pack(block['header'])).decode() + \
                   binascii.hexlify(pack.VarIntType().pack(len(block['txs']))).decode() + \
                   ''.join(block['txs'])
-    block_hash = bitcoin_data.hash256(bitcoin_data.block_header_type.pack(block['header']))
-    spool_key = 'primary-%064x' % block_hash
-    spool_path = block_spool.save_pending(
-        'primary', spool_key,
-        {'hex': hexed_block, 'hash': '%064x' % block_hash,
-         'network': getattr(net, 'NAME', '')})
-    success_expected = net.PARENT.POW_FUNC(bitcoin_data.block_header_type.pack(block['header'])) <= block['header']['bits'].target
-    attempt = 0
-    while True:
-        attempt += 1
+    header_bytes = bitcoin_data.block_header_type.pack(block['header'])
+    block_hash = bitcoin_data.hash256(header_bytes)
+    prev_hash = '%064x' % block['header']['previous_block']
+    if block_height is None:
         try:
-            if bitcoind_work.value['use_getblocktemplate']:
-                try:
-                    result = yield bitcoind.rpc_submitblock(hexed_block)
-                except jsonrpc.Error_for_code(-32601): # Method not found, for older coin daemon versions
-                    result = yield bitcoind.rpc_getblocktemplate(dict(mode='submit', data=hexed_block))
-                success = result is None
-            else:
-                result = yield bitcoind.rpc_getmemorypool(hexed_block)
-                success = result
-        except Exception as e:
-            print('Error submitting block %064x (attempt %d, will retry in 10s): %s' %
-                  (block_hash, attempt, e), file=sys.stderr)
-            yield deferral.sleep(10)
-            continue
-        if (not success and success_expected and not ignore_failure) or (success and not success_expected):
-            print('Block submittal result: %s (%r) Expected: %s' % (success, result, success_expected), file=sys.stderr)
-        block_spool.clear_pending(spool_path)
-        defer.returnValue(None)
+            if (bitcoind_work.value.get('previous_block') == block['header']['previous_block']
+                    and bitcoind_work.value.get('height') is not None):
+                block_height = int(bitcoind_work.value['height'])
+        except Exception:
+            block_height = None
+    success_expected = net.PARENT.POW_FUNC(header_bytes) <= block['header']['bits'].target
+    spool_key = 'primary-%064x' % block_hash
+    payload = {
+        'hex': hexed_block,
+        'hex_plain': hexed_block,
+        'hash': '%064x' % block_hash,
+        'prev_hash': prev_hash,
+        'height': block_height,
+        'expected': bool(success_expected),
+        'ignore_failure': bool(ignore_failure),
+        'network': getattr(net, 'NAME', ''),
+        'spool_key': spool_key,
+    }
+    spool_path = block_spool.save_pending(
+        getattr(net, 'NAME', 'unknown'), 'primary', spool_key, payload)
+    yield _submit_primary_spooled(
+        spool_path, payload, ignore_failure, bitcoind, bitcoind_work, net)
 
-def submit_block(block, ignore_failure, node):
+
+def recover_pending_blocks(bitcoind, bitcoind_work, net):
+    net_name = getattr(net, 'NAME', 'unknown')
+    entries = block_spool.list_pending(net_name, kind='primary')
+    if not entries:
+        return
+    print('Recovering %d saved block(s) for network %s...' %
+          (len(entries), net_name))
+    for entry in entries:
+        payload = entry.get('payload') or {}
+        if not payload.get('hex'):
+            print('Warning: pending block file without hex, skipping: %s' %
+                  (entry.get('path'),), file=sys.stderr)
+            continue
+        payload.setdefault('spool_key', entry.get('key'))
+        payload.setdefault('expected', True)
+        payload.setdefault('ignore_failure', True)
+        print('  Retrying saved block %s height=%s from %s' %
+              (payload.get('hash', '?'), payload.get('height'),
+               entry.get('path')))
+        d = _submit_primary_spooled(
+            entry.get('path'), payload, payload.get('ignore_failure', True),
+            bitcoind, bitcoind_work, net)
+        d.addErrback(lambda err, p=entry.get('path'): log.err(
+            err, 'Error recovering pending block %s' % (p,)))
+
+
+def submit_block(block, ignore_failure, node, block_height=None):
     # fixme: in bitcoin/data.py, block_type needs to be updated to accept hex raw transactions
     # submit_block_p2p(block, node.factory, node.net)
-    submit_block_rpc(block, ignore_failure, node.bitcoind, node.bitcoind_work,
-                     node.net)
+    submit_block_rpc(block, ignore_failure, node.bitcoind,
+                     node.bitcoind_work, node.net, block_height=block_height)
+
 
 @defer.inlineCallbacks
 def check_block_header(bitcoind, block_hash):

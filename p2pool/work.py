@@ -460,7 +460,7 @@ class WorkerBridge(worker_interface.WorkerBridge):
                         print()
                         print('GOT BLOCK FROM MINER! Passing to bitcoind! %s%064x' % (self.node.net.PARENT.BLOCK_EXPLORER_URL_PREFIX, header_hash))
                         print()
-                    helper.submit_block(dict(header=header, txs=[new_hexed_gentx] + [tx["data"] if isinstance(tx, dict) and "data" in tx else binascii.hexlify(bitcoin_data.tx_type.pack(tx)).decode() for tx in other_transactions]), False, self.node)
+                    helper.submit_block(dict(header=header, txs=[new_hexed_gentx] + [tx["data"] if isinstance(tx, dict) and "data" in tx else binascii.hexlify(bitcoin_data.tx_type.pack(tx)).decode() for tx in other_transactions]), False, self.node, block_height=self.current_work.value['height'])
             except:
                 log.err(None, 'Error while processing potential block:')
             

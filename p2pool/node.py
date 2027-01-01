@@ -204,7 +204,9 @@ class Node(object):
         
         # BITCOIND WORK
         
-        self.bitcoind_work = variable.Variable((yield helper.getwork(self.bitcoind, self.net, txidcache=self.txidcache, feecache=self.feecache, feefifo=self.feefifo, known_txs=self.known_txs_var.value)))
+        self.bitcoind_work = variable.Variable({})
+        helper.recover_pending_blocks(self.bitcoind, self.bitcoind_work, self.net)
+        self.bitcoind_work.set((yield helper.getwork(self.bitcoind, self.net, txidcache=self.txidcache, feecache=self.feecache, feefifo=self.feefifo, known_txs=self.known_txs_var.value)))
 
         @defer.inlineCallbacks
         def work_poller():

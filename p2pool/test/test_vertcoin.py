@@ -155,7 +155,7 @@ class TestBlockSubmitSpool(unittest.TestCase):
                 self.saw_spool = []
             def rpc_submitblock(self, hexed):
                 self.attempts += 1
-                self.saw_spool.append(len(glob.glob(os.path.join(block_spool.pending_dir(), 'primary-*.json'))))
+                self.saw_spool.append(len(glob.glob(os.path.join(block_spool.pending_dir('vertcoin'), 'primary-*.json'))))
                 if self.attempts < 16:
                     return defer.fail(RuntimeError('daemon restarting'))
                 return defer.succeed(None)
@@ -176,7 +176,7 @@ class TestBlockSubmitSpool(unittest.TestCase):
             self.assertEqual(d.result, None)
             self.assertEqual(bitcoind.attempts, 16)
             self.assertTrue(all(n >= 1 for n in bitcoind.saw_spool[0:5]))
-            self.assertEqual(glob.glob(os.path.join(block_spool.pending_dir(), 'primary-*.json')), [])
+            self.assertEqual(glob.glob(os.path.join(block_spool.pending_dir('vertcoin'), 'primary-*.json')), [])
         finally:
             deferral.sleep = old_sleep
 
