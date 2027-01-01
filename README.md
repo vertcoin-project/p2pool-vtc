@@ -56,6 +56,28 @@ void verthash_hash(const void *data, size_t datalen,
 
 On a different architecture/libc build a matching shared library at that path.
 
+### Bundled `libverthash.so` provenance
+
+`p2pool/bitcoin/libverthash.so` is built from the upstream
+[`metalicjames/verthash-pospace`](https://github.com/metalicjames/verthash-pospace)
+repository at commit `a740e39102c3cd106d7c6f6b7b24c38bdaa0859f`
+(`Python bindings (#14)`), with the `tiny_sha3` submodule at
+`dcbb3192047c2a721f5f851db591871d428036a9`:
+
+```bash
+git clone https://github.com/metalicjames/verthash-pospace
+cd verthash-pospace
+git checkout a740e39102c3cd106d7c6f6b7b24c38bdaa0859f
+git submodule update --init
+gcc -O2 -fPIC -shared h2.c tiny_sha3/sha3.c -o libverthash.so
+```
+
+The checked-in file is the x86_64 Linux ELF built with GCC 13.3.0
+(Ubuntu 24.04); its SHA-256 is
+`e09813c5b3bfe959804491c16da2b0eb74cf584ef16a3269b8eda9eb0c89aff0`.
+On a different architecture, rebuild it with the same command; `verthash.py`
+loads it from `p2pool/bitcoin/libverthash.so` and calls `verthash_hash`.
+
 ## Vertcoin Core configuration
 
 `~/.vertcoin/vertcoin.conf`:
