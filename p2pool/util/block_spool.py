@@ -81,7 +81,7 @@ def clear_pending(path):
         pass
 
 
-_ACCEPTED_RESULTS = ('duplicate', 'duplicate-invalid', 'inconclusive')
+_ACCEPTED_RESULTS = ('duplicate', 'duplicate-inconclusive', 'inconclusive')
 
 
 def is_accepted_result(result):
