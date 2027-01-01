@@ -104,6 +104,8 @@ class TestVertcoinProfile(unittest.TestCase):
         self.assertEqual(net.GENESIS_SHARE_VERSION, 35)
         self.assertEqual(data.Share.VERSION, 35)
         self.assertEqual(net.MIN_BLOCK_VERSION, 0x20000000)
+        self.assertEqual(net.BLOCK_MAX_SIZE, 1000000)
+        self.assertEqual(net.BLOCK_MAX_WEIGHT, 4000000)
         self.assertEqual(net.PARENT.SUBSIDY_FUNC(2739537), 625000000)
 
     @unittest.skipUnless(os.access(os.path.expanduser(os.environ.get('VERTHASH_DAT', '~/.vertcoin/verthash.dat')), os.R_OK),
