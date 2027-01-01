@@ -1,4 +1,4 @@
-from __future__ import division
+
 
 import time
 import weakref
@@ -64,13 +64,13 @@ class LinkedList(object):
     def __getitem__(self, index):
         if index < 0:
             cur = self.end
-            for i in xrange(-index):
+            for i in range(-index):
                 cur = cur.prev
                 if cur is self.start:
                     raise IndexError('index out of range')
         else:
             cur = self.start
-            for i in xrange(index + 1):
+            for i in range(index + 1):
                 cur = cur.next
                 if cur is self.end:
                     raise IndexError('index out of range')
@@ -106,7 +106,7 @@ class ExpiringDict(object):
         self.d = dict() # key -> node, value
         
         self_ref = weakref.ref(self, lambda _: expire_loop.stop() if expire_loop.running else None)
-        self._expire_loop = expire_loop = deferral.RobustLoopingCall(lambda: self_ref().expire())
+        self._expire_loop = expire_loop = deferral.RobustLoopingCall(lambda: self_ref().expire() if isinstance(self_ref(),ExpiringDict) else None)
         expire_loop.start(1)
     
     def stop(self):
@@ -170,11 +170,11 @@ class ExpiringDict(object):
             return default_value
     
     def keys(self):
-        return self.d.keys()
+        return list(self.d.keys())
     
     def values(self):
-        return [value for node, value in self.d.itervalues()]
+        return [value for node, value in self.d.values()]
     
     def itervalues(self):
-        for node, value in self.d.itervalues():
+        for node, value in self.d.values():
             yield value

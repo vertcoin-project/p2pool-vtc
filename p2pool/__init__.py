@@ -10,7 +10,7 @@ def check_output(*popenargs, **kwargs):
     retcode = process.poll()
     if retcode:
         raise ValueError((retcode, output))
-    return output
+    return output.decode('utf-8', 'replace')
 
 def _get_version():
     try:
@@ -25,7 +25,7 @@ def _get_version():
         
         root_dir = os.path.abspath(os.path.dirname(sys.argv[0]))
         git_dir = os.path.join(root_dir, '.git')
-        if os.path.exists(git_dir):
+        if os.path.exists(os.path.join(git_dir, 'HEAD')):
             head = open(os.path.join(git_dir, 'HEAD')).read().strip()
             prefix = 'ref: '
             if head.startswith(prefix):
@@ -39,10 +39,10 @@ def _get_version():
         if match:
             return match.groups()[0]
         
-        return 'unknown %s' % (dir_name.encode('hex'),)
-    except Exception, e:
+        return 'unknown %s' % (dir_name.encode().hex(),)
+    except Exception as e:
         traceback.print_exc()
-        return 'unknown %s' % (str(e).encode('hex'),)
+        return 'unknown %s' % (str(e).encode().hex(),)
 
 __version__ = _get_version()
 

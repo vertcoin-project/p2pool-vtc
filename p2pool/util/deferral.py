@@ -1,4 +1,4 @@
-from __future__ import division
+
 
 import itertools
 import random
@@ -39,14 +39,14 @@ def retry(message='Error:', delay=3, max_retries=None, traceback=True):
             for i in itertools.count():
                 try:
                     result = yield func(*args, **kwargs)
-                except Exception, e:
+                except Exception as e:
                     if i == max_retries:
                         raise
                     if not isinstance(e, RetrySilentlyException):
                         if traceback:
                             log.err(None, message)
                         else:
-                            print >>sys.stderr, message, e
+                            print(message, e, file=sys.stderr)
                     yield sleep(delay)
                 else:
                     defer.returnValue(result)
@@ -88,12 +88,13 @@ class GenericDeferrer(object):
     Converts query with identifier/got response interface to deferred interface
     '''
     
-    def __init__(self, max_id, func, timeout=5, on_timeout=lambda: None):
+    def __init__(self, max_id, func, timeout=5, on_timeout=lambda: None, null_id=False):
         self.max_id = max_id
         self.func = func
         self.timeout = timeout
         self.on_timeout = on_timeout
         self.map = {}
+        self.null_id = null_id
     
     def __call__(self, *args, **kwargs):
         while True:
@@ -113,7 +114,10 @@ class GenericDeferrer(object):
             self.on_timeout()
         timer = reactor.callLater(self.timeout, timeout)
         self.map[id] = df, timer
-        self.func(id, *args, **kwargs)
+        if self.null_id:
+            self.func(None, *args, **kwargs)
+        else:
+            self.func(id, *args, **kwargs)
         return df
     
     def got_response(self, id, resp):
@@ -189,10 +193,10 @@ class DeferredCacher(object):
                 self.waiting.pop(key).callback(None)
                 if fail.check(RetrySilentlyException):
                     return
-                print
-                print 'Error when requesting noncached value:'
+                print()
+                print('Error when requesting noncached value:')
                 fail.printTraceback()
-                print
+                print()
             self.func(key).addCallback(cb).addErrback(eb)
         if default is not self._nothing:
             return default
