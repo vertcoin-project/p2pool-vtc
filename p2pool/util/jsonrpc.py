@@ -1,12 +1,17 @@
-from __future__ import division
+
 
 import json
 import weakref
 
-from twisted.internet import defer
+from twisted.internet import defer, reactor
 from twisted.protocols import basic
 from twisted.python import failure, log
-from twisted.web import client, error
+from twisted.web import error
+from twisted.web.client import Agent, readBody
+from twisted.web.http_headers import Headers
+from twisted.internet.defer import succeed
+from zope.interface import implementer
+from twisted.web.iweb import IBodyProducer
 
 from p2pool.util import deferral, deferred_resource, memoize
 
@@ -58,7 +63,7 @@ def _handle(data, provider, preargs=(), response_handler=None):
                 try:
                     req = json.loads(data)
                 except Exception:
-                    raise Error_for_code(-32700)(u'Parse error')
+                    raise Error_for_code(-32700)('Parse error')
                 
                 if 'result' in req or 'error' in req:
                     response_handler(req['id'], req['result'] if 'error' not in req or req['error'] is None else
@@ -67,20 +72,20 @@ def _handle(data, provider, preargs=(), response_handler=None):
                 
                 id_ = req.get('id', None)
                 method = req.get('method', None)
-                if not isinstance(method, basestring):
-                    raise Error_for_code(-32600)(u'Invalid Request')
+                if not isinstance(method, str):
+                    raise Error_for_code(-32600)('Invalid Request')
                 params = req.get('params', [])
                 if not isinstance(params, list):
-                    raise Error_for_code(-32600)(u'Invalid Request')
+                    raise Error_for_code(-32600)('Invalid Request')
                 
                 for service_name in method.split('.')[:-1]:
                     provider = getattr(provider, 'svc_' + service_name, None)
                     if provider is None:
-                        raise Error_for_code(-32601)(u'Service not found')
+                        raise Error_for_code(-32601)('Service not found')
                 
                 method_meth = getattr(provider, 'rpc_' + method.split('.')[-1], None)
                 if method_meth is None:
-                    raise Error_for_code(-32601)(u'Method not found')
+                    raise Error_for_code(-32601)('Method not found')
                 
                 result = yield method_meth(*list(preargs) + list(params))
                 error = None
@@ -88,13 +93,12 @@ def _handle(data, provider, preargs=(), response_handler=None):
                 raise
             except Exception:
                 log.err(None, 'Squelched JSON error:')
-                raise Error_for_code(-32099)(u'Unknown error')
-        except Error, e:
+                raise Error_for_code(-32099)('Unknown error')
+        except Error as e:
             result = None
             error = e._to_obj()
         
         defer.returnValue(json.dumps(dict(
-            jsonrpc='2.0',
             id=id_,
             result=result,
             error=error,
@@ -102,37 +106,56 @@ def _handle(data, provider, preargs=(), response_handler=None):
 
 # HTTP
 
+@implementer(IBodyProducer)
+class _BytesProducer(object):
+    def __init__(self, data):
+        self.data = data
+        self.length = len(data)
+    def startProducing(self, consumer):
+        consumer.write(self.data)
+        return succeed(None)
+    def pauseProducing(self):
+        pass
+    def resumeProducing(self):
+        pass
+    def stopProducing(self):
+        pass
+
 @defer.inlineCallbacks
 def _http_do(url, headers, timeout, method, params):
     id_ = 0
-    
+    payload = json.dumps({
+        'method': method,
+        'params': params,
+        'id': id_,
+    }).encode('utf-8')
+    hdrs = {b'Content-Type': [b'application/json']}
+    for k, v in headers.items():
+        hdrs[k.encode() if isinstance(k, str) else k] = [v.encode() if isinstance(v, str) else v]
+    agent = Agent(reactor, connectTimeout=timeout)
     try:
-        data = yield client.getPage(
-            url=url,
-            method='POST',
-            headers=dict(headers, **{'Content-Type': 'application/json'}),
-            postdata=json.dumps({
-                'jsonrpc': '2.0',
-                'method': method,
-                'params': params,
-                'id': id_,
-            }),
-            timeout=timeout,
+        response = yield agent.request(
+            b'POST',
+            url.encode('utf-8') if isinstance(url, str) else url,
+            Headers(hdrs),
+            _BytesProducer(payload),
         )
-    except error.Error, e:
-        try:
-            resp = json.loads(e.response)
-        except:
-            raise e
-    else:
-        resp = json.loads(data)
-    
+        body = yield readBody(response)
+    except Exception as e:
+        raise
+    try:
+        resp = json.loads(body)
+    except Exception:
+        if response.code != 200:
+            raise ValueError('HTTP %d: %r' % (response.code, body[:200]))
+        raise
+
     if resp['id'] != id_:
         raise ValueError('invalid id')
     if 'error' in resp and resp['error'] is not None:
         raise Error_for_code(resp['error']['code'])(resp['error']['message'], resp['error'].get('data', None))
     defer.returnValue(resp['result'])
-HTTPProxy = lambda url, headers={}, timeout=5: Proxy(lambda method, params: _http_do(url, headers, timeout, method, params))
+HTTPProxy = lambda url, headers={}, timeout=5: Proxy(lambda method, params: _http_do(url, headers, timeout, method, params).addTimeout(30, reactor))
 
 class HTTPServer(deferred_resource.DeferredResource):
     def __init__(self, provider):
@@ -143,21 +166,26 @@ class HTTPServer(deferred_resource.DeferredResource):
     def render_POST(self, request):
         data = yield _handle(request.content.read(), self._provider, preargs=[request])
         assert data is not None
-        request.setHeader('Content-Type', 'application/json')
-        request.setHeader('Content-Length', len(data))
+        data = data.encode('utf-8') if isinstance(data, str) else data
+        request.setHeader(b'Content-Type', b'application/json')
+        request.setHeader(b'Content-Length', str(len(data)).encode())
         request.write(data)
 
 class LineBasedPeer(basic.LineOnlyReceiver):
-    delimiter = '\n'
+    delimiter = b'\n'
+
+    def sendLine(self, line):
+        if isinstance(line, str):
+            line = line.encode('utf-8')
+        basic.LineOnlyReceiver.sendLine(self, line)
     
     def __init__(self):
         #basic.LineOnlyReceiver.__init__(self)
-        self._matcher = deferral.GenericDeferrer(max_id=2**30, func=lambda id, method, params: self.sendLine(json.dumps({
-            'jsonrpc': '2.0',
+        self._matcher = deferral.GenericDeferrer(max_id=2**30, func=lambda id_, method, params: self.sendLine(json.dumps({
+            'id': id_,
             'method': method,
             'params': params,
-            'id': id,
-        })))
+        })), null_id=True)
         self.other = Proxy(self._matcher)
     
     def lineReceived(self, line):

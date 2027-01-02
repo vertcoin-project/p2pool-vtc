@@ -1,8 +1,9 @@
-from __future__ import absolute_import, division
 
-import __builtin__
+
+import builtins
 import math
 import random
+import binascii
 import time
 
 def median(x, use_float=True):
@@ -37,7 +38,8 @@ def shift_left(n, m):
         return n << m
     return n >> -m
 
-def clip(x, (low, high)):
+def clip(x, xxx_todo_changeme):
+    (low, high) = xxx_todo_changeme
     if x < low:
         return low
     elif x > high:
@@ -45,13 +47,15 @@ def clip(x, (low, high)):
     else:
         return x
 
-add_to_range = lambda x, (low, high): (min(low, x), max(high, x))
+def add_to_range(x, low_high):
+    low, high = low_high
+    return (min(low, x), max(high, x))
 
 def nth(i, n=0):
     i = iter(i)
-    for _ in xrange(n):
-        i.next()
-    return i.next()
+    for _ in range(n):
+        next(i)
+    return next(i)
 
 def geometric(p):
     if p <= 0 or p > 1:
@@ -64,13 +68,13 @@ def add_dicts_ext(add_func=lambda a, b: a+b, zero=0):
     def add_dicts(*dicts):
         res = {}
         for d in dicts:
-            for k, v in d.iteritems():
+            for k, v in d.items():
                 res[k] = add_func(res.get(k, zero), v)
-        return dict((k, v) for k, v in res.iteritems() if v != zero)
+        return dict((k, v) for k, v in res.items() if v != zero)
     return add_dicts
 add_dicts = add_dicts_ext()
 
-mult_dict = lambda c, x: dict((k, c*v) for k, v in x.iteritems())
+mult_dict = lambda c, x: dict((k, c*v) for k, v in x.items())
 
 def format(x, add_space=False):
     prefixes = 'kMGTPEZY'
@@ -119,7 +123,7 @@ def erf(x):
 
 def find_root(y_over_dy, start, steps=10, bounds=(None, None)):
     guess = start
-    for i in xrange(steps):
+    for i in range(steps):
         prev, guess = guess, guess - y_over_dy(guess)
         if bounds[0] is not None and guess < bounds[0]: guess = bounds[0]
         if bounds[1] is not None and guess > bounds[1]: guess = bounds[1]
@@ -148,18 +152,18 @@ minmax = lambda x: (min(x), max(x))
 def format_binomial_conf(x, n, conf=0.95, f=lambda x: x):
     if n == 0:
         return '???'
-    left, right = minmax(map(f, binomial_conf_interval(x, n, conf)))
+    left, right = minmax(list(map(f, binomial_conf_interval(x, n, conf))))
     return '~%.1f%% (%.f-%.f%%)' % (100*f(x/n), math.floor(100*left), math.ceil(100*right))
 
 def reversed(x):
     try:
-        return __builtin__.reversed(x)
+        return builtins.reversed(x)
     except TypeError:
         return reversed(list(x))
 
 class Object(object):
     def __init__(self, **kwargs):
-        for k, v in kwargs.iteritems():
+        for k, v in kwargs.items():
             setattr(self, k, v)
 
 def add_tuples(res, *tuples):
@@ -190,7 +194,7 @@ def natural_to_string(n, alphabet=None):
         s = ('%x' % (n,)).lstrip('0')
         if len(s) % 2:
             s = '0' + s
-        return s.decode('hex')
+        return bytes.fromhex(s)
     else:
         assert len(set(alphabet)) == len(alphabet)
         res = []
@@ -202,8 +206,8 @@ def natural_to_string(n, alphabet=None):
 
 def string_to_natural(s, alphabet=None):
     if alphabet is None:
-        assert not s.startswith('\x00')
-        return int(s.encode('hex'), 16) if s else 0
+        assert not s.startswith(b'\x00')
+        return int(binascii.hexlify(s).decode(), 16) if s else 0
     else:
         assert len(set(alphabet)) == len(alphabet)
         assert not s.startswith(alphabet[0])
@@ -220,7 +224,7 @@ class RateMonitor(object):
         start_time = time.time() - self.max_lookback_time
         for i, (ts, datum) in enumerate(self.datums):
             if ts > start_time:
-                self.datums[:] = self.datums[i:]
+                del self.datums[:i]
                 return
     
     def get_datums_in_last(self, dt=None):
@@ -243,3 +247,25 @@ def merge_dicts(*dicts):
     res = {}
     for d in dicts: res.update(d)
     return res
+
+def convertbits(data, frombits, tobits, pad=True):
+    """General power-of-2 base conversion."""
+    acc = 0
+    bits = 0
+    ret = []
+    maxv = (1 << tobits) - 1
+    max_acc = (1 << (frombits + tobits - 1)) - 1
+    for value in data:
+        if value < 0 or (value >> frombits):
+            return None
+        acc = ((acc << frombits) | value) & max_acc
+        bits += frombits
+        while bits >= tobits:
+            bits -= tobits
+            ret.append((acc >> bits) & maxv)
+    if pad:
+        if bits:
+            ret.append((acc << (tobits - bits)) & maxv)
+    elif bits >= frombits or ((acc << (tobits - bits)) & maxv):
+        return None
+    return ret

@@ -1,4 +1,4 @@
-from __future__ import division
+
 
 import base64
 import gc
@@ -6,10 +6,10 @@ import json
 import os
 import random
 import sys
+import re
 import time
 import signal
 import traceback
-import urlparse
 
 if '--iocp' in sys.argv:
     from twisted.internet import iocpreactor
@@ -19,9 +19,9 @@ from twisted.web import server
 from twisted.python import log
 from nattraverso import portmapper, ipdiscover
 
-import bitcoin.p2p as bitcoin_p2p, bitcoin.data as bitcoin_data
-from bitcoin import stratum, worker_interface, helper
-from util import fixargparse, jsonrpc, variable, deferral, math, logging, switchprotocol
+import p2pool.bitcoin.p2p as bitcoin_p2p, p2pool.bitcoin.data as bitcoin_data
+from p2pool.bitcoin import stratum, worker_interface, helper
+from p2pool.util import fixargparse, jsonrpc, variable, deferral, math, logging, switchprotocol
 from . import networks, web, work
 import p2pool, p2pool.data as p2pool_data, p2pool.node as p2pool_node
 
@@ -64,130 +64,135 @@ class keypool():
 
     def paytotal(self):
         self.payouttotal = 0.0
+        print(("pubkeys.keys: %s" % pubkeys.keys))
         for i in range(len(pubkeys.keys)):
-            self.payouttotal += node.get_current_txouts().get(bitcoin_data.pubkey_hash_to_script2(pubkeys.keys[i]['hash'], pubkeys.keys[i]['version'], net), 0)*1e-8
+            self.payouttotal += node.get_current_txouts().get(
+                    pubkeys.keys[i]['address'], 0) / bitcoin_data.sats_per_coin(node.net)
         return self.payouttotal
 
     def getpaytotal(self):
         return self.payouttotal
 
+gnode = None # for debugging via rconsole/rfoo only
+
 @defer.inlineCallbacks
-def main(args, net, datadir_path, merged_urls, worker_endpoint):
+def main(args, net, datadir_path, worker_endpoint):
     try:
-        print 'p2pool (version %s)' % (p2pool.__version__,)
-        print
+        print('p2pool (version %s)' % (p2pool.__version__,))
+        print()
         
         @defer.inlineCallbacks
         def connect_p2p():
             # connect to bitcoind over bitcoin-p2p
-            print '''Testing bitcoind P2P connection to '%s:%s'...''' % (args.bitcoind_address, args.bitcoind_p2p_port)
+            print('''Testing bitcoind P2P connection to '%s:%s'...''' % (args.bitcoind_address, args.bitcoind_p2p_port))
             factory = bitcoin_p2p.ClientFactory(net.PARENT)
             reactor.connectTCP(args.bitcoind_address, args.bitcoind_p2p_port, factory)
             def long():
-                print '''    ...taking a while. Common reasons for this include all of bitcoind's connection slots being used...'''
-            long_dc = reactor.callLater(5, long)
+                print('''    ...taking a while. Common reasons for this include all of bitcoind's connection slots being used...''')
+            long_dc = reactor.callLater(5, int)
             yield factory.getProtocol() # waits until handshake is successful
             if not long_dc.called: long_dc.cancel()
-            print '    ...success!'
-            print
+            print('    ...success!')
+            print()
             defer.returnValue(factory)
-        
-        if args.testnet: # establish p2p connection first if testnet so bitcoind can work without connections
-            factory = yield connect_p2p()
         
         # connect to bitcoind over JSON-RPC and do initial getmemorypool
         url = '%s://%s:%i/' % ('https' if args.bitcoind_rpc_ssl else 'http', args.bitcoind_address, args.bitcoind_rpc_port)
-        print '''Testing bitcoind RPC connection to '%s' with username '%s'...''' % (url, args.bitcoind_rpc_username)
-        bitcoind = jsonrpc.HTTPProxy(url, dict(Authorization='Basic ' + base64.b64encode(args.bitcoind_rpc_username + ':' + args.bitcoind_rpc_password)), timeout=30)
-        yield helper.check(bitcoind, net)
-        temp_work = yield helper.getwork(bitcoind)
+        print('''Testing bitcoind RPC connection to '%s' with username '%s'...''' % (url, args.bitcoind_rpc_username))
+        bitcoind = jsonrpc.HTTPProxy(url, dict(Authorization='Basic ' + base64.b64encode((args.bitcoind_rpc_username + ':' + args.bitcoind_rpc_password).encode()).decode()), timeout=30)
+        yield helper.check(bitcoind, net, args)
+        temp_work = yield helper.getwork(bitcoind, net)
         
         bitcoind_getinfo_var = variable.Variable(None)
         @defer.inlineCallbacks
         def poll_warnings():
-            bitcoind_getinfo_var.set((yield deferral.retry('Error while calling getnetworkinfo:')(bitcoind.rpc_getnetworkinfo)()))
+            bitcoind_getinfo_var.set((yield deferral.retry('Error while calling getinfo:')(bitcoind.rpc_getnetworkinfo)()))
         yield poll_warnings()
         deferral.RobustLoopingCall(poll_warnings).start(20*60)
         
-        print '    ...success!'
-        print '    Current block hash: %x' % (temp_work['previous_block'],)
-        print '    Current block height: %i' % (temp_work['height'] - 1,)
-        print
+        print('    ...success!')
+        print('    Current block hash: %x' % (temp_work['previous_block'],))
+        print('    Current block height: %i' % (temp_work['height'] - 1,))
+        print()
         
-        if not args.testnet:
-            factory = yield connect_p2p()
+        factory = yield connect_p2p()
         
-        print 'Determining payout address...'
+        print('Determining payout address...')
         pubkeys = keypool()
         if args.pubkey_hash is None and args.address != 'dynamic':
             address_path = os.path.join(datadir_path, 'cached_payout_address')
             
             if os.path.exists(address_path):
                 with open(address_path, 'rb') as f:
-                    address = f.read().strip('\r\n')
-                print '    Loaded cached address: %s...' % (address,)
+                    address = f.read().strip(b'\r\n').decode()
+                print('    Loaded cached address: %s...' % (address,))
             else:
                 address = None
             
             if address is not None:
-                res = yield deferral.retry('Error validating cached address:', 5)(lambda: bitcoind.rpc_getaddressinfo(address))()
-                if not res['ismine']:
-                    print '    Cached address is either invalid or not controlled by local bitcoind!'
+                res = yield deferral.retry('Error validating cached address:', 5)(lambda: bitcoind.rpc_validateaddress(address))()
+                if not res['isvalid'] or ('ismine' in res and not res['ismine']):
+                    print('    Cached address is either invalid or not controlled by local bitcoind!')
                     address = None
-            
+
             if address is None:
-                print '    Getting payout address from bitcoind...'
-                address = yield deferral.retry('Error getting payout address from bitcoind:', 5)(lambda: bitcoind.rpc_getnewaddress('p2pool', 'legacy'))()
-            
+                print('    Getting payout address from bitcoind...')
+                try:
+                    # getaccountaddress was removed in Core 0.18; do not wrap it in
+                    # deferral.retry(max_retries=None), which would retry forever and
+                    # never reach the getnewaddress fallback.
+                    address = yield bitcoind.rpc_getaccountaddress('p2pool')
+                except Exception:
+                    address = yield deferral.retry('Error getting payout address from bitcoind:', 5)(lambda: bitcoind.rpc_getnewaddress('p2pool'))()
+
             with open(address_path, 'wb') as f:
                 f.write(address)
-            
-            my_pubkey_hash, my_pubkey_hash_version = bitcoin_data.address_to_pubkey_hash(address, net.PARENT)
-            print '    ...success! Payout address:', bitcoin_data.pubkey_hash_to_address(my_pubkey_hash, net.PARENT, my_pubkey_hash_version)
-            print
-     
-            pubkeys.addkey({'hash': my_pubkey_hash, 'version': my_pubkey_hash_version})
+
+            my_address = address
+            print(('    ...success! Payout address: %s' % my_address))
+            print()
+
+            pubkeys.addkey({'address': my_address})
         elif args.address != 'dynamic':
-            my_pubkey_hash = args.pubkey_hash
-            my_pubkey_hash_version = args.pubkey_hash_version
-            print '    ...success! Payout address:', bitcoin_data.pubkey_hash_to_address(my_pubkey_hash, net.PARENT, my_pubkey_hash_version)
-            print
-            pubkeys.addkey({'hash': my_pubkey_hash, 'version': my_pubkey_hash_version})
+            my_address = args.address
+            print(('    ...success! Payout address: %s' % my_address))
+            print()
+
+            pubkeys.addkey({'address': my_address})
         else:
-            print '    Entering dynamic address mode.'
+            print('    Entering dynamic address mode.')
 
             if args.numaddresses < 2:
-                print ' ERROR: Can not use fewer than 2 addresses in dynamic mode. Resetting to 2.'
+                print(' ERROR: Can not use fewer than 2 addresses in dynamic mode. Resetting to 2.')
                 args.numaddresses = 2
             for i in range(args.numaddresses):
                 address = yield deferral.retry('Error getting a dynamic address from bitcoind:', 5)(lambda: bitcoind.rpc_getnewaddress('p2pool'))()
-                new_pubkey, pubkey_version = bitcoin_data.address_to_pubkey_hash(address, net.PARENT)
-                pubkeys.addkey({'hash': new_pubkey, 'version': pubkey_version})
+                pubkeys.addkey({'address': address})
 
             pubkeys.updatestamp(time.time())
 
-            my_pubkey_hash = pubkeys.keys[0]['hash']
-            my_pubkey_hash_version = pubkeys.keys[0]['version']
+            my_address = pubkeys.keys[0]['address']
 
             for i in range(len(pubkeys.keys)):
-                print '    ...payout %d: %s' % (i, bitcoin_data.pubkey_hash_to_address(pubkeys.keys[i]['hash'], net.PARENT, pubkeys.keys[i]['version']),)
+                print(('    ...payout %d: %s' % (i, pubkeys[i]['address'])))
         
-        print "Loading shares..."
+        print("Loading shares...")
         shares = {}
         known_verified = set()
         def share_cb(share):
             share.time_seen = 0 # XXX
             shares[share.hash] = share
             if len(shares) % 1000 == 0 and shares:
-                print "    %i" % (len(shares),)
+                print("    %i" % (len(shares),))
         ss = p2pool_data.ShareStore(os.path.join(datadir_path, 'shares.'), net, share_cb, known_verified.add)
-        print "    ...done loading %i shares (%i verified)!" % (len(shares), len(known_verified))
-        print
+        print("    ...done loading %i shares (%i verified)!" % (len(shares), len(known_verified)))
+        print()
         
         
-        print 'Initializing work...'
+        print('Initializing work...')
         
-        node = p2pool_node.Node(factory, bitcoind, shares.values(), known_verified, net)
+        global gnode
+        gnode = node = p2pool_node.Node(factory, bitcoind, list(shares.values()), known_verified, net)
         yield node.start()
         
         for share_hash in shares:
@@ -212,11 +217,11 @@ def main(args, net, datadir_path, merged_urls, worker_endpoint):
             counts = p2pool_data.get_desired_version_counts(node.tracker, node.tracker.get_nth_parent_hash(previous_share.hash, net.CHAIN_LENGTH*9//10), net.CHAIN_LENGTH//10)
             p2pool_data.update_min_protocol_version(counts, best_share)
         
-        print '    ...success!'
-        print
+        print('    ...success!')
+        print()
         
         
-        print 'Joining p2pool network using port %i...' % (args.p2pool_port,)
+        print('Joining p2pool network using port %i...' % (args.p2pool_port,))
         
         @defer.inlineCallbacks
         def parse(host):
@@ -227,15 +232,20 @@ def main(args, net, datadir_path, merged_urls, worker_endpoint):
             defer.returnValue(((yield reactor.resolve(host)), port))
         
         addrs = {}
+        _own_ext_host = args.p2pool_external_ip.split(':')[0] if getattr(args, 'p2pool_external_ip', None) else None
         if os.path.exists(os.path.join(datadir_path, 'addrs')):
             try:
                 with open(os.path.join(datadir_path, 'addrs'), 'rb') as f:
                     addrs.update(dict((tuple(k), v) for k, v in json.loads(f.read())))
+                    if _own_ext_host is not None:
+                        addrs = {k: v for k, v in addrs.items() if k[0] != _own_ext_host}
             except:
-                print >>sys.stderr, 'error parsing addrs'
+                print('error parsing addrs', file=sys.stderr)
         for addr_df in map(parse, net.BOOTSTRAP_ADDRS):
             try:
                 addr = yield addr_df
+                if _own_ext_host is not None and addr[0] == _own_ext_host:
+                    continue
                 if addr not in addrs:
                     addrs[addr] = (0, time.time(), time.time())
             except:
@@ -261,11 +271,11 @@ def main(args, net, datadir_path, merged_urls, worker_endpoint):
         
         def save_addrs():
             with open(os.path.join(datadir_path, 'addrs'), 'wb') as f:
-                f.write(json.dumps(node.p2p_node.addr_store.items()))
+                f.write(json.dumps(list(node.p2p_node.addr_store.items())).encode('utf-8'))
         deferral.RobustLoopingCall(save_addrs).start(60)
         
-        print '    ...success!'
-        print
+        print('    ...success!')
+        print()
         
         if args.upnp:
             @defer.inlineCallbacks
@@ -286,16 +296,11 @@ def main(args, net, datadir_path, merged_urls, worker_endpoint):
         
         # start listening for workers with a JSON-RPC server
         
-        print 'Listening for workers on %r port %i...' % (worker_endpoint[0], worker_endpoint[1])
+        print('Listening for workers on %r port %i...' % (worker_endpoint[0], worker_endpoint[1]))
         
-        #wb = work.WorkerBridge(node, my_pubkey_hash, args.donation_percentage, merged_urls, args.worker_fee, args, pubkeys, bitcoind)
-        if args.address_share_rate is not None:
-            share_rate_type = 'address'
-            share_rate = args.address_share_rate
-        else:
-            share_rate_type = 'miner'
-            share_rate = args.miner_share_rate
-        wb = work.WorkerBridge(node, my_pubkey_hash, my_pubkey_hash_version, 0.0, merged_urls, args.worker_fee, args, pubkeys, bitcoind, args.min_difficulty, share_rate, share_rate_type)
+        wb = work.WorkerBridge(node, my_address, args.donation_percentage,
+                               args.worker_fee, args, pubkeys,
+                               bitcoind, args.share_rate)
         web_root = web.get_web_root(wb, datadir_path, bitcoind_getinfo_var, static_dir=args.web_static)
         caching_wb = worker_interface.CachingWorkerBridge(wb)
         worker_interface.WorkerInterface(caching_wb).attach_to(web_root, get_handler=lambda request: request.redirect('/static/'))
@@ -303,18 +308,28 @@ def main(args, net, datadir_path, merged_urls, worker_endpoint):
         
         serverfactory = switchprotocol.FirstByteSwitchFactory({'{': stratum.StratumServerFactory(caching_wb)}, web_serverfactory)
         deferral.retry('Error binding to worker port:', traceback=False)(reactor.listenTCP)(worker_endpoint[1], serverfactory, interface=worker_endpoint[0])
+        if getattr(args, 'web_port', None):
+            print('Listening for web dashboard on port %i...' % (args.web_port,))
+            deferral.retry('Error binding to web port:', traceback=False)(reactor.listenTCP)(args.web_port, web_serverfactory, interface='0.0.0.0')
         
         with open(os.path.join(os.path.join(datadir_path, 'ready_flag')), 'wb') as f:
             pass
         
-        print '    ...success!'
-        print
+        print('    ...success!')
+        print()
         
         
         # done!
-        print 'Started successfully!'
-        print 'Go to http://127.0.0.1:%i/ to view graphs and statistics!' % (worker_endpoint[1],)
-        print
+        print('Started successfully!')
+        print('Go to http://127.0.0.1:%i/ to view graphs and statistics!' % (worker_endpoint[1],))
+        if args.donation_percentage > 1.1:
+            print('''Donating %.1f%% of work towards P2Pool's development. Thanks for the tip!''' % (args.donation_percentage,))
+        elif args.donation_percentage < .9:
+            print('''Donating %.1f%% of work towards P2Pool's development. Please donate to encourage further development of P2Pool!''' % (args.donation_percentage,))
+        else:
+            print('''Donating %.1f%% of work towards P2Pool's development. Thank you!''' % (args.donation_percentage,))
+            print('You can increase this amount with --give-author argument! (or decrease it, if you must)')
+        print()
         
         
         if hasattr(signal, 'SIGALRM'):
@@ -331,7 +346,7 @@ def main(args, net, datadir_path, merged_urls, worker_endpoint):
                 channel = net.ANNOUNCE_CHANNEL
                 def lineReceived(self, line):
                     if p2pool.DEBUG:
-                        print repr(line)
+                        print(repr(line))
                     irc.IRCClient.lineReceived(self, line)
                 def signedOn(self):
                     self.in_channel = False
@@ -344,7 +359,15 @@ def main(args, net, datadir_path, merged_urls, worker_endpoint):
                             return
                         if share.pow_hash <= share.header['bits'].target and abs(share.timestamp - time.time()) < 10*60:
                             yield deferral.sleep(random.expovariate(1/60))
-                            message = '\x02%s BLOCK FOUND by %s! %s%064x' % (net.NAME.upper(), bitcoin_data.script2_to_address(share.new_script, net.PARENT), net.PARENT.BLOCK_EXPLORER_URL_PREFIX, share.header_hash)
+                            message = '\x02%s BLOCK FOUND by %s! %s%064x' % (
+                                    net.NAME.upper(),
+                                    bitcoin_data.script2_to_address(
+                                        share.new_script, net.ADDRESS_VERSION,
+                                        -1, net.PARENT) if
+                                            share.VERSION < 34 else
+                                                share.address,
+                                    net.PARENT.BLOCK_EXPLORER_URL_PREFIX,
+                                    share.header_hash)
                             if all('%x' % (share.header_hash,) not in old_message for old_message in self.recent_messages):
                                 self.say(self.channel, message)
                                 self._remember_message(message)
@@ -363,7 +386,7 @@ def main(args, net, datadir_path, merged_urls, worker_endpoint):
                         self._remember_message(message)
                 def connectionLost(self, reason):
                     node.tracker.verified.added.unwatch(self.watch_id)
-                    print 'IRC connection lost:', reason.getErrorMessage()
+                    print('IRC connection lost:', reason.getErrorMessage())
             class IRCClientFactory(protocol.ReconnectingClientFactory):
                 protocol = IRCClient
             reactor.connectTCP("irc.freenode.net", 6667, IRCClientFactory(), bindAddress=(worker_endpoint[0], 0))
@@ -373,7 +396,7 @@ def main(args, net, datadir_path, merged_urls, worker_endpoint):
             last_str = None
             last_time = 0
             while True:
-                yield deferral.sleep(3)
+                yield deferral.sleep(30)
                 try:
                     height = node.tracker.get_height(node.best_share_var.value)
                     this_str = 'P2Pool: %i shares in chain (%i verified/%i total) Peers: %i (%i incoming)' % (
@@ -381,7 +404,7 @@ def main(args, net, datadir_path, merged_urls, worker_endpoint):
                         len(node.tracker.verified.items),
                         len(node.tracker.items),
                         len(node.p2p_node.peers),
-                        sum(1 for peer in node.p2p_node.peers.itervalues() if peer.incoming),
+                        sum(1 for peer in node.p2p_node.peers.values() if peer.incoming),
                     ) + (' FDs: %i R/%i W' % (len(reactor.getReaders()), len(reactor.getWriters())) if p2pool.DEBUG else '')
                     
                     datums, dt = wb.local_rate_monitor.get_datums_in_last()
@@ -402,9 +425,10 @@ def main(args, net, datadir_path, merged_urls, worker_endpoint):
                         paystr = ''
                         paytot = 0.0
                         for i in range(len(pubkeys.keys)):
-                            curtot = node.get_current_txouts().get(bitcoin_data.pubkey_hash_to_script2(pubkeys.keys[i]['hash'], pubkeys.keys[i]['version'], net.PARENT), 0)
-                            paytot += curtot*1e-8
-                            paystr += "(%.4f)" % (curtot*1e-8,)
+                            curtot = node.get_current_txouts().get(
+                                    pubkeys.keys[i]['address'], 0)
+                            paytot += curtot/bitcoin_data.sats_per_coin(node.net)
+                            paystr += "(%.4f)" % (curtot/bitcoin_data.sats_per_coin(node.net),)
                         paystr += "=%.4f" % (paytot,)
                         this_str += '\n Shares: %i (%i orphan, %i dead) Stale rate: %s Efficiency: %s Current payout: %s %s' % (
                             shares, stale_orphan_shares, stale_doa_shares,
@@ -419,15 +443,15 @@ def main(args, net, datadir_path, merged_urls, worker_endpoint):
                         )
                         
                         for warning in p2pool_data.get_warnings(node.tracker, node.best_share_var.value, net, bitcoind_getinfo_var.value, node.bitcoind_work.value):
-                            print >>sys.stderr, '#'*40
-                            print >>sys.stderr, '>>> Warning: ' + warning
-                            print >>sys.stderr, '#'*40
+                            print('#'*40, file=sys.stderr)
+                            print('>>> Warning: ' + warning, file=sys.stderr)
+                            print('#'*40, file=sys.stderr)
                         
                         if gc.garbage:
-                            print '%i pieces of uncollectable cyclic garbage! Types: %r' % (len(gc.garbage), map(type, gc.garbage))
+                            print('%i pieces of uncollectable cyclic garbage! Types: %r' % (len(gc.garbage), list(map(type, gc.garbage))))
                     
                     if this_str != last_str or time.time() > last_time + 15:
-                        print this_str
+                        print(this_str)
                         last_str = this_str
                         last_time = time.time()
                 except:
@@ -439,23 +463,27 @@ def main(args, net, datadir_path, merged_urls, worker_endpoint):
 
 def run():
     if not hasattr(tcp.Client, 'abortConnection'):
-        print "Twisted doesn't have abortConnection! Upgrade to a newer version of Twisted to avoid memory leaks!"
-        print 'Pausing for 3 seconds...'
+        print("Twisted doesn't have abortConnection! Upgrade to a newer version of Twisted to avoid memory leaks!")
+        print('Pausing for 3 seconds...')
         time.sleep(3)
     
-    realnets = dict((name, net) for name, net in networks.nets.iteritems() if '_testnet' not in name)
+    realnets = dict((name, net) for name, net in networks.nets.items() if '_testnet' not in name)
     
     parser = fixargparse.FixedArgumentParser(description='p2pool (version %s)' % (p2pool.__version__,), fromfile_prefix_chars='@')
     parser.add_argument('--version', action='version', version=p2pool.__version__)
     parser.add_argument('--net',
-        help='use specified network (default: bitcoin)',
-        action='store', choices=sorted(realnets), default='bitcoin', dest='net_name')
-    parser.add_argument('--testnet',
-        help='''use the network's testnet''',
-        action='store_const', const=True, default=False, dest='testnet')
+        help='use specified network (default: vertcoin)',
+        action='store', choices=sorted(realnets), default='vertcoin', dest='net_name')
     parser.add_argument('--debug',
         help='enable debugging mode',
         action='store_const', const=True, default=False, dest='debug')
+    parser.add_argument('--bench',
+        help='enable CPU performance profiling mode',
+        action='store_const', const=True, default=False, dest='bench')
+    parser.add_argument('--rconsole',
+        help='enable rconsole debugging mode (requires rfoo)',
+        action='store_const', const=True, default=False, dest='rconsole')
+
     parser.add_argument('-a', '--address',
         help='generate payouts to this address (default: <address requested from bitcoind>), or (dynamic)',
         type=str, action='store', default=None, dest='address')
@@ -474,9 +502,15 @@ def run():
     parser.add_argument('--web-static',
         help='use an alternative web frontend in this directory (otherwise use the built-in frontend)',
         type=str, action='store', default=None, dest='web_static')
-    parser.add_argument('--merged',
-        help='call getauxblock on this url to get work for merged mining (example: http://ncuser:ncpass@127.0.0.1:10332/)',
-        type=str, action='append', default=[], dest='merged_urls')
+    parser.add_argument('--web-port',
+        help='also serve the web dashboard on this separate HTTP port',
+        type=int, action='store', default=None, dest='web_port')
+    parser.add_argument('--coinbtext',
+        help='append this text to the coinbase',
+        type=str, action='append', default=[], dest='coinb_texts')
+    parser.add_argument('--give-author', metavar='DONATION_PERCENTAGE',
+        help='donate this percentage of work towards the development of p2pool (default: 0.0)',
+        type=float, action='store', default=0.0, dest='donation_percentage')
     parser.add_argument('--iocp',
         help='use Windows IOCP API in order to avoid errors due to large number of sockets being open',
         action='store_true', default=False, dest='iocp')
@@ -517,16 +551,9 @@ def run():
     worker_group.add_argument('-f', '--fee', metavar='FEE_PERCENTAGE',
         help='''charge workers mining to their own bitcoin address (by setting their miner's username to a bitcoin address) this percentage fee to mine on your p2pool instance. Amount displayed at http://127.0.0.1:WORKER_PORT/fee (default: 0)''',
         type=float, action='store', default=0, dest='worker_fee')
-        
-    worker_group.add_argument('--miner-share-rate', metavar='SHARES_PER_MINUTE',
-        help='number of psuedoshares per minute for each miner',
-        type=float, action='store', default=None, dest='miner_share_rate')
-    worker_group.add_argument('--address-share-rate', metavar='SHARES_PER_MINUTE',
-        help='number of psuedoshares per minute for each address',
-        type=float, action='store', default=None, dest='address_share_rate')
-    worker_group.add_argument('--min-difficulty', metavar='DIFFICULTY',
-        help='minium difficulty for miners',
-        type=float, action='store', default=1.0, dest='min_difficulty')
+    worker_group.add_argument('-s', '--share-rate', metavar='SECONDS_PER_SHARE',
+        help='Auto-adjust mining difficulty on each connection to target this many seconds per pseudoshare (default: %3.0f)' % 3.,
+        type=float, action='store', default=3., dest='share_rate')
     
     bitcoind_group = parser.add_argument_group('bitcoind interface')
     bitcoind_group.add_argument('--bitcoind-config-path', metavar='BITCOIND_CONFIG_PATH',
@@ -547,6 +574,9 @@ def run():
     bitcoind_group.add_argument(metavar='BITCOIND_RPCUSERPASS',
         help='bitcoind RPC interface username, then password, space-separated (only one being provided will cause the username to default to being empty, and none will cause P2Pool to read them from bitcoin.conf)',
         type=str, action='store', default=[], nargs='*', dest='bitcoind_rpc_userpass')
+    bitcoind_group.add_argument('--allow-obsolete-bitcoind',
+        help='allow the use of coin daemons (bitcoind) that do not support all of the required softforks for this network (e.g. Bitcoin Core and segwit2x)',
+        action='store_const', const=True, default=False, dest='allow_obsolete_bitcoind')
     
     args = parser.parse_args()
     
@@ -555,11 +585,10 @@ def run():
         defer.setDebugging(True)
     else:
         p2pool.DEBUG = False
+    p2pool.BENCH = args.bench
     
-    net_name = args.net_name + ('_testnet' if args.testnet else '')
+    net_name = args.net_name
     net = networks.nets[net_name]
-    
-    args.min_difficulty /= net.PARENT.DUMB_SCRYPT_DIFF
     
     datadir_path = os.path.join((os.path.join(os.path.dirname(sys.argv[0]), 'data') if args.datadir is None else args.datadir), net_name)
     if not os.path.exists(datadir_path):
@@ -579,7 +608,7 @@ def run():
                 '''rpcpassword=%x\r\n'''
                 '''\r\n'''
                 '''Keep that password secret! After creating the file, restart Bitcoin.''' % (conf_path, random.randrange(2**128)))
-        conf = open(conf_path, 'rb').read()
+        conf = open(conf_path, 'r', encoding='utf-8', errors='replace').read()
         contents = {}
         for line in conf.splitlines(True):
             if '#' in line:
@@ -626,19 +655,12 @@ def run():
     
     if args.address is not None and args.address != 'dynamic':
         try:
-            args.pubkey_hash, args.pubkey_hash_version = bitcoin_data.address_to_pubkey_hash(args.address, net.PARENT)
-        except Exception, e:
+            _ = bitcoin_data.address_to_pubkey_hash(args.address, net.PARENT)
+            args.pubkey_hash = True
+        except Exception as e:
             parser.error('error parsing address: ' + repr(e))
     else:
         args.pubkey_hash = None
-    
-    def separate_url(url):
-        s = urlparse.urlsplit(url)
-        if '@' not in s.netloc:
-            parser.error('merged url netloc must contain an "@"')
-        userpass, new_netloc = s.netloc.rsplit('@', 1)
-        return urlparse.urlunsplit(s._replace(netloc=new_netloc)), userpass
-    merged_urls = map(separate_url, args.merged_urls)
     
     if args.logfile is None:
         args.logfile = os.path.join(datadir_path, 'log')
@@ -649,9 +671,9 @@ def run():
     sys.stderr = log.DefaultObserver.stderr = logging.AbortPipe(logging.PrefixPipe(pipe, '> '))
     if hasattr(signal, "SIGUSR1"):
         def sigusr1(signum, frame):
-            print 'Caught SIGUSR1, closing %r...' % (args.logfile,)
+            print('Caught SIGUSR1, closing %r...' % (args.logfile,))
             logfile.reopen()
-            print '...and reopened %r after catching SIGUSR1.' % (args.logfile,)
+            print('...and reopened %r after catching SIGUSR1.' % (args.logfile,))
         signal.signal(signal.SIGUSR1, sigusr1)
     deferral.RobustLoopingCall(logfile.reopen).start(5)
     
@@ -677,11 +699,14 @@ def run():
             client.getPage(
                 url='http://u.forre.st/p2pool_error.cgi',
                 method='POST',
-                postdata=p2pool.__version__ + ' ' + net.NAME + '\n' + text,
+                postdata=(p2pool.__version__ + ' ' + net.NAME + '\n' + text).encode('utf-8'),
                 timeout=15,
             ).addBoth(lambda x: None)
     if not args.no_bugreport:
         log.addObserver(ErrorReporter().emit)
-    
-    reactor.callWhenRunning(main, args, net, datadir_path, merged_urls, worker_endpoint)
+    if args.rconsole:
+        from rfoo.utils import rconsole
+        rconsole.spawn_server()
+
+    reactor.callWhenRunning(main, args, net, datadir_path, worker_endpoint)
     reactor.run()

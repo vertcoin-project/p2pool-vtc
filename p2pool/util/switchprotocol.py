@@ -5,7 +5,13 @@ class FirstByteSwitchProtocol(protocol.Protocol):
     def dataReceived(self, data):
         if self.p is None:
             if not data: return
-            serverfactory = self.factory.first_byte_to_serverfactory.get(data[0], self.factory.default_serverfactory)
+            m = self.factory.first_byte_to_serverfactory
+            key = data[0:1] if isinstance(data, (bytes, bytearray)) else data[0]
+            serverfactory = m.get(key)
+            if serverfactory is None and isinstance(key, (bytes, bytearray)):
+                serverfactory = m.get(bytes(key).decode('latin1'))
+            if serverfactory is None:
+                serverfactory = self.factory.default_serverfactory
             self.p = serverfactory.buildProtocol(self.transport.getPeer())
             self.p.makeConnection(self.transport)
         self.p.dataReceived(data)
