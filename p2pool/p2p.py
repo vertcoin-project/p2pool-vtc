@@ -113,7 +113,9 @@ class Protocol(p2protocol.Protocol):
     def packetReceived(self, command, payload2):
         try:
             if command != 'version' and not self.connected2:
-                raise PeerMisbehavingError('first message was not version message')
+                print('Peer %s:%i sent non-version first message, disconnecting (will not ban)' % self.addr)
+                self.disconnect()
+                return
             p2protocol.Protocol.packetReceived(self, command, payload2)
         except PeerMisbehavingError as e:
             print('Peer %s:%i misbehaving, will drop and ban. Reason:' % self.addr, str(e))
