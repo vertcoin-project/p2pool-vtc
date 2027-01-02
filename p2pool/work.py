@@ -423,6 +423,8 @@ class WorkerBridge(worker_interface.WorkerBridge):
                 print_throttle = time.time()
 
         #need this for stats
+        if len(self.last_work_shares.value) > 20000:
+            self.last_work_shares.value.clear()
         self.last_work_shares.value[address] = share_info['bits']
         
         ba = dict(

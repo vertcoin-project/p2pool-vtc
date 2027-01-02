@@ -283,7 +283,7 @@ class StratumRPCMiningProvider(object):
                 peer = self.transport.getPeer().host
             except Exception:
                 peer = '?'
-            print('\x1b[1;34;40m' + '>>>Authorize: %s from %s' % (username, peer) + '\x1b[0m')
+            print('\x1b[1;34;40m' + '>>>Authorize: %r from %s' % (username, peer) + '\x1b[0m')
             self.authorized_user = username
         self.username = str(username).strip()
         self.authorized = True

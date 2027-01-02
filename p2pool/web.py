@@ -363,8 +363,8 @@ def get_web_root(wb, datadir_path, bitcoind_getinfo_var, stop_event=variable.Eve
     web_root.putChild(b'patron_sendmany', WebInterface(get_patron_sendmany, 'text/plain'))
     web_root.putChild(b'global_stats', WebInterface(get_global_stats))
     web_root.putChild(b'local_stats', WebInterface(get_local_stats))
-    web_root.putChild(b'peer_addresses', WebInterface(lambda: ' '.join('%s%s' % (peer.transport.getPeer().host, ':'+str(peer.transport.getPeer().port) if peer.transport.getPeer().port != node.net.P2P_PORT else '') for peer in node.p2p_node.peers.values())))
-    web_root.putChild(b'peer_txpool_sizes', WebInterface(lambda: dict(('%s:%i' % (peer.transport.getPeer().host, peer.transport.getPeer().port), peer.remembered_txs_size) for peer in node.p2p_node.peers.values())))
+    # security-hardening: disabled public endpoint peer_addresses
+    # security-hardening: disabled public endpoint peer_txpool_sizes
     @defer.inlineCallbacks
     def get_pings():
         res = {}
@@ -376,8 +376,8 @@ def get_web_root(wb, datadir_path, bitcoind_getinfo_var, stop_event=variable.Eve
             vals = [v for v in vals if v is not None]
             res['%s:%i' % (peer.transport.getPeer().host, peer.transport.getPeer().port)] = (min(vals) if vals else None)
         defer.returnValue(res)
-    web_root.putChild(b'pings', WebInterface(get_pings))
-    web_root.putChild(b'peer_versions', WebInterface(lambda: dict(('%s:%i' % peer.addr, peer.other_sub_version) for peer in node.p2p_node.peers.values())))
+    # security-hardening: disabled public endpoint pings
+    # security-hardening: disabled public endpoint peer_versions
     web_root.putChild(b'payout_addr', WebInterface(lambda: wb.address))
     web_root.putChild(b'payout_addrs', WebInterface(
         lambda: list(add['address'] for add in wb.pubkeys.keys)))
@@ -444,7 +444,13 @@ def get_web_root(wb, datadir_path, bitcoind_getinfo_var, stop_event=variable.Eve
     new_root.putChild(b'log', WebInterface(lambda: stat_log))
     
     def get_share(share_hash_str):
-        if int(share_hash_str, 16) not in node.tracker.items:
+        if not isinstance(share_hash_str, str) or len(share_hash_str) != 64:
+            return None
+        try:
+            _share_int = int(share_hash_str, 16)
+        except Exception:
+            return None
+        if _share_int not in node.tracker.items:
             return None
         share = node.tracker.items[int(share_hash_str, 16)]
         
@@ -456,7 +462,7 @@ def get_web_root(wb, datadir_path, bitcoind_getinfo_var, stop_event=variable.Eve
             local=dict(
                 verified=share.hash in node.tracker.verified.items,
                 time_first_seen=start_time if share.time_seen == 0 else share.time_seen,
-                peer_first_received_from=share.peer_addr,
+                peer_first_received_from=None,
             ),
             share_data=dict(
                 timestamp=share.timestamp,
@@ -496,7 +502,13 @@ def get_web_root(wb, datadir_path, bitcoind_getinfo_var, stop_event=variable.Eve
         )
 
     def get_share_address(share_hash_str):
-        if int(share_hash_str, 16) not in node.tracker.items:
+        if not isinstance(share_hash_str, str) or len(share_hash_str) != 64:
+            return None
+        try:
+            _share_int = int(share_hash_str, 16)
+        except Exception:
+            return None
+        if _share_int not in node.tracker.items:
             return None
         share = node.tracker.items[int(share_hash_str, 16)]
         try:
@@ -516,7 +528,13 @@ def get_web_root(wb, datadir_path, bitcoind_getinfo_var, stop_event=variable.Eve
     new_root.putChild(b'my_share_hashes', WebInterface(lambda: ['%064x' % my_share_hash for my_share_hash in wb.my_share_hashes]))
     new_root.putChild(b'my_share_hashes50', WebInterface(lambda: ['%064x' % my_share_hash for my_share_hash in list(wb.my_share_hashes)[:50]]))
     def get_share_data(share_hash_str):
-        if int(share_hash_str, 16) not in node.tracker.items:
+        if not isinstance(share_hash_str, str) or len(share_hash_str) != 64:
+            return None
+        try:
+            _share_int = int(share_hash_str, 16)
+        except Exception:
+            return None
+        if _share_int not in node.tracker.items:
             return ''
         share = node.tracker.items[int(share_hash_str, 16)]
         return p2pool_data.share_type.pack(share.as_share())
@@ -661,6 +679,6 @@ def get_web_root(wb, datadir_path, bitcoind_getinfo_var, stop_event=variable.Eve
     
     if static_dir is None:
         static_dir = os.path.join(os.path.dirname(os.path.abspath(sys.argv[0])), 'web-static')
-    web_root.putChild(b'static', static.File(static_dir.encode() if isinstance(static_dir, str) else static_dir))
+    # security-hardening: disabled public endpoint static
     
     return web_root
