@@ -364,7 +364,7 @@ def get_web_root(wb, datadir_path, bitcoind_getinfo_var, stop_event=variable.Eve
     web_root.putChild(b'global_stats', WebInterface(get_global_stats))
     web_root.putChild(b'local_stats', WebInterface(get_local_stats))
     # security-hardening: disabled public endpoint peer_addresses
-    # security-hardening: disabled public endpoint peer_txpool_sizes
+    web_root.putChild(b'peer_txpool_sizes', WebInterface(lambda: {}))
     @defer.inlineCallbacks
     def get_pings():
         res = {}
@@ -679,6 +679,6 @@ def get_web_root(wb, datadir_path, bitcoind_getinfo_var, stop_event=variable.Eve
     
     if static_dir is None:
         static_dir = os.path.join(os.path.dirname(os.path.abspath(sys.argv[0])), 'web-static')
-    # security-hardening: disabled public endpoint static
+    web_root.putChild(b'static', static.File(static_dir.encode() if isinstance(static_dir, str) else static_dir))
     
     return web_root
