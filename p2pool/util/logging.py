@@ -10,11 +10,6 @@ class EncodeReplacerPipe(object):
         self.inner_file = inner_file
         self.softspace = 0
     def write(self, data):
-        if isinstance(data, unicode):
-            try:
-                data = data.encode(self.inner_file.encoding, 'replace')
-            except:
-                data = data.encode('ascii', 'replace')
         self.inner_file.write(data)
     def flush(self):
         self.inner_file.flush()
@@ -34,7 +29,7 @@ class LogFile(object):
         if length > 100*1000*1000:
             f.seek(-1000*1000, os.SEEK_END)
             while True:
-                if f.read(1) in ('', '\n'):
+                if f.read(1) in (b'', b'\n'):
                     break
             data = f.read()
             f.close()
